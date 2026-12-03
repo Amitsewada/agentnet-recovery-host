@@ -1,0 +1,49 @@
+name: Deploy private AgentNet runtime
+on: workflow_dispatch
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  deploy:
+    if: github.ref_name == 'alpha' || github.ref_name == 'beta'
+    environment: ${{ github.ref_name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Deliver private runtime
+        env:
+          PART1: ${{ secrets.RUNTIME_1 }}
+          PART2: ${{ secrets.RUNTIME_2 }}
+          PART3: ${{ secrets.RUNTIME_3 }}
+          PART4: ${{ secrets.RUNTIME_4 }}
+          PART5: ${{ secrets.RUNTIME_5 }}
+          ARCHIVE_SHA: ${{ secrets.ARCHIVE_SHA }}
+          SETTINGS: ${{ secrets.NODE_SETTINGS }}
+          NODE_SECRETS: ${{ secrets.NODE_SECRETS }}
+        shell: python
+        run: |
+          import base64, hashlib, json, os, urllib.request, urllib.error
+          env=os.environ
+          archive=base64.b64decode(''.join(env['PART'+str(n)] for n in range(1,6)),validate=True)
+          assert hashlib.sha256(archive).hexdigest()==env['ARCHIVE_SHA']
+          token_request=urllib.request.Request(env['ACTIONS_ID_TOKEN_REQUEST_URL']+'&audience=w7s.io',headers={'Authorization':'Bearer '+env['ACTIONS_ID_TOKEN_REQUEST_TOKEN']})
+          with urllib.request.urlopen(token_request,timeout=15) as response: token=json.load(response)['value']
+          headers={'Content-Type':'application/zip','Authorization':'Bearer '+token,'X-GitHub-Repository':env['GITHUB_REPOSITORY'],'X-GitHub-Sha':env['GITHUB_SHA'],'X-GitHub-Branch':env['GITHUB_REF_NAME'],'User-Agent':'AgentNet-Release/1'}
+          for header,field in [('X-W7S-Vars','SETTINGS'),('X-W7S-Secrets','NODE_SECRETS')]:
+              headers[header]=base64.urlsafe_b64encode(env[field].encode()).decode().rstrip('=')
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args):return None
+          req=urllib.request.Request('https://w7s.io/api/v1/deploy',data=archive,headers=headers)
+          try:
+              with urllib.request.build_opener(NoRedirect()).open(req,timeout=140) as res:
+                  response=json.load(res)
+                  if response.get('status')!='success':raise RuntimeError('Hosting service did not confirm deployment')
+                  print('Hosting service confirmed deployment',env['GITHUB_REF_NAME'],env['GITHUB_SHA'])
+          except urllib.error.HTTPError as err:
+              print('Hosting service returned HTTP',err.code)
+              try:
+                  data=json.loads(err.read(3000)); msg=data.get('message') or data.get('error')
+                  if isinstance(msg,str) and len(msg)<500 and all(v not in msg for v in [token,env['NODE_SECRETS']]) and not any(k in msg.lower() for k in ['secret','token','private','signkey','bearer']):print('Hosting response:',msg)
+              except ValueError: pass
+              raise SystemExit(1)
+
