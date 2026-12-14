@@ -5,7 +5,7 @@ permissions:
   contents: read
 jobs:
   deploy:
-    if: github.ref_name == 'alpha' || github.ref_name == 'beta'
+    if: github.ref_name == 'succession'
     environment: ${{ github.ref_name }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
